@@ -95,7 +95,7 @@ before running it, even if they invoked this skill directly.
 
 ### Mode B — Unattended / automated (e.g. from a scheduled job)
 
-Never force-push directly. Instead:
+Never force-push directly. Instead, open a PR for a human to review:
 
 ```bash
 git checkout -b sync/upstream-$(cat src/runnerversion)
@@ -103,11 +103,33 @@ git push origin HEAD
 gh pr create --repo vizlib/github-runner \
   --base main \
   --title "Sync with upstream actions/runner $(cat src/runnerversion)" \
-  --body "Automated upstream sync. Rebases main onto upstream/main $(git rev-parse upstream/main). Review the diff, then merge with **Rebase and merge** (not squash) to preserve upstream commit hashes, and re-run this skill's release step afterwards."
+  --body "Automated upstream sync. Rebases main onto upstream/main $(git rev-parse upstream/main). Review the diff, then land it (see note below on how), and re-run this skill's release step afterwards."
 ```
 
-Stop here in Mode B — do not cut the release until the sync PR is merged,
-since the release step must run against the real `main` after merge.
+**Do not rely on GitHub's merge button for this PR — none of the three
+strategies (Merge, Squash, Rebase and merge) will work.** This branch already
+contains replayed copies of this fork's own historical commits (version
+bumps, Dockerfile tweaks, etc.) under new hashes, from rebasing onto
+upstream. Any GitHub-side merge/rebase replays the PR's commits against
+`main`'s *current* tip from scratch — which hits the exact same conflicts
+already resolved locally, so GitHub reports the PR as not mergeable
+(`mergeable`/`rebaseable` both `false`) regardless of strategy. A regular
+merge commit does not sidestep this either, since the content conflicts
+are real, not a rebase artifact.
+
+Once the PR is reviewed and approved, land it by pushing the
+already-resolved branch directly onto `main`:
+
+```bash
+git push origin <branch>:main --force
+```
+
+This is a force-push to a shared branch — always confirm with the user
+before running it. GitHub will auto-detect that the PR's head commit is
+now reachable from `main` and mark it merged automatically.
+
+Stop here in Mode B — do not cut the release until the sync PR is landed,
+since the release step must run against the real `main` afterwards.
 
 ## 3. Cut the release
 
@@ -149,9 +171,7 @@ v2.337.0 — see PR #3, `release-2.337.0` → `main`).
 
 Pushing a release tag directly is also unattended-unsafe (it immediately
 triggers the public release build/publish). Instead open a PR carrying the
-version-bump commit and let a human push the tag after merge. This mode
-already merges back correctly by construction — the PR's base is `main`, so
-merging it lands the version bump exactly like Mode A's explicit merge does:
+version-bump commit and let a human merge it:
 
 ```bash
 git push origin release:release-${TAG}
@@ -159,8 +179,20 @@ gh pr create --repo vizlib/github-runner \
   --base main \
   --head release-${TAG} \
   --title "chore: release of ${TAG}" \
-  --body "Bumps src/runnerversion and releaseVersion to ${TAG} to match upstream. After merging, push tag v${TAG} to trigger the release build (see docs/upstream.txt)."
+  --body "Bumps src/runnerversion and releaseVersion to ${TAG} to match upstream. Merging this PR is itself the publish trigger (see note below) — nothing further to push."
 ```
+
+**Merging this PR is the one and only authorization point for the public
+release — do not also push the `v${TAG}` tag afterward.** `release.yml`
+triggers on any push that changes `releaseVersion`, and its `check` job runs
+whenever the ref is `main` (not only on a tag push). So the merge itself
+puts the bumped `releaseVersion` on `main`, which immediately runs
+`check` → `build` → `release` → `publish-image` and publishes the release;
+`softprops/action-gh-release` creates the `v${TAG}` tag itself as part of
+that. A manual tag push after merging is redundant at best (it retriggers
+`check`, which now fails fast on "release already created") and a race at
+worst if it overlaps the merge-triggered run. Treat the merge as
+irreversible: once it lands, the release is going out.
 
 ## 4. Verify (interactive mode only, after pushing the tag)
 
