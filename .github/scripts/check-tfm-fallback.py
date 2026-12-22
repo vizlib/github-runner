@@ -33,7 +33,7 @@ for path in sys.argv[1:]:
             resolved = [p for p in list(info.get("runtime", {})) + list(info.get("runtimeTargets", {})) if p.endswith(".dll")]
             if not resolved or not all("/netstandard" in p for p in resolved):
                 continue
-            tfms = {t for f in assets["libraries"][key]["files"] for t in re.findall(r"(?:^|/)lib/(net\d+\.\d+)/", f)}
+            tfms = {t for f in assets["libraries"][key]["files"] for t in re.findall(r"(?:^|/)lib/(net\d+\.\d+)(?:-[^/]+)?/", f)}
             versions = [net_version(t) for t in tfms]
             if any(v and v > ours for v in versions) and not any(v and v <= ours for v in versions):
                 problems[key] = f"{key}: resolved {resolved[0]}, package ships {', '.join(sorted(tfms))}"
