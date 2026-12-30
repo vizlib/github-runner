@@ -49,6 +49,27 @@ git show origin/main:releaseVersion
   a sync happened but the release was never cut. Skip to step 3.
 - Otherwise → a new upstream version exists. Continue to step 2.
 
+**Patch releases on an upstream release branch.** Upstream sometimes tags a
+patch release on `releases/m<minor>` and leaves `src/runnerversion` on its
+`main` at the previous version (v2.339.1: tagged 2026-12-16, `main` stayed at
+2.339.0). Then step 2 finds nothing to rebase, `src/runnerversion` never
+reaches the latest tag, and the checks above would repeat "new upstream
+version" forever while no release is cut. Detect it:
+
+```bash
+git merge-base --is-ancestor upstream/main origin/main && echo "main is synced"
+git show "upstream/main:src/runnerversion"      # lower than LATEST_UPSTREAM
+git diff --stat "${LATEST_UPSTREAM}" origin/main -- src
+```
+
+If `main` is synced, upstream `main`'s `src/runnerversion` is below
+`LATEST_UPSTREAM`, and the diff shows only this fork's own patches plus
+changes that upstream `main` has on top of the tag (every fix named in the
+tag's `releaseNote.md` is on `main`), skip step 2 and cut the release in
+step 3 with `TAG` set to `LATEST_UPSTREAM` without the leading `v` instead of
+`$(cat src/runnerversion)`. If a fix of the tag is missing on `main`, stop
+and ask a human.
+
 ## 2. Sync fork with upstream
 
 ```bash
@@ -141,7 +162,7 @@ git checkout main
 git pull origin main --rebase
 git branch -D release 2>/dev/null || true
 
-export TAG=$(cat src/runnerversion)
+export TAG=$(cat src/runnerversion)   # or the upstream patch version, see step 1
 git tag -d "v${TAG}" 2>/dev/null || true
 git checkout -b release
 
@@ -206,6 +227,25 @@ Confirm: `check` job passes, all platform builds succeed (especially
 `win-x64` / `win-arm64` — these are what Vizlib's self-hosted Windows
 runners consume), `release` job publishes artifacts, and the tag shows up
 under [releases](https://github.com/vizlib/github-runner/releases).
+
+## After a release: the lab's Windows runners
+
+The Windows machines of the lab do not update themselves (self-update is off,
+because GitHub's package cannot run Windows containers). The workflow
+`lab-runner-update.scheduled.yml` in `vizlib/fiplana-write` installs this
+fork's latest release on them each night, one canary runner first, and runs a
+job in a Windows container on the canary before the others follow. Its
+runbook is `docs/runbooks/lab-runner-update.md` in that repository.
+
+GitHub refuses runners that stay behind (documented: update within 30 days of
+a new version; 2.337.0 was refused 10 days after 2.339.0 came out), and a
+refused runner's Windows service stops for good. So a release PR that waits
+for weeks is an outage in the making: that workflow opens an issue when this
+fork is 5 days or more behind an upstream release.
+
+A Linux build says nothing about the Windows container patch: 2.339.0 built
+and released fine and failed every Windows container job at "Initialize
+containers" (ServiceController 11.x without a net8.0 build).
 
 ## Rollback
 
